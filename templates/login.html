@@ -1,0 +1,54 @@
+{% extends 'base.html' %}
+{% block title %}Login{% endblock %}
+
+{% block content %}
+<div id="page-login" class="page active">
+  <div class="login-card">
+
+    <div class="login-logo">
+      <div class="login-logo-icon">✦</div>
+      <div class="login-logo-text display">Task<span>Flow</span></div>
+    </div>
+
+    <div class="login-heading display">Welcome back</div>
+    <div class="login-sub">Sign in to your student operating system</div>
+
+    {% if error %}
+      <div class="login-error">{{ error }}</div>
+    {% endif %}
+
+    <form method="post" class="fl">
+      {% csrf_token %}
+      <div class="fg">
+        <label>Username</label>
+        <input class="fi" type="text" name="username" placeholder="Your username" required autofocus>
+      </div>
+      <div class="fg">
+        <label>Password</label>
+        <input class="fi" type="password" name="password" placeholder="••••••••••" required>
+      </div>
+      <div class="fg">
+        <label>Profile Type</label>
+        <div class="role-pills">
+          <div class="rpill sel" onclick="selRole(this)">🎓 College Student</div>
+          <div class="rpill"     onclick="selRole(this)">💼 Professional</div>
+        </div>
+      </div>
+      <button class="btn-signin" type="submit">Sign In →</button>
+    </form>
+
+    <div class="login-note">
+      No account? <a href="{% url 'register' %}">Register free</a>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function selRole(el) {
+  document.querySelectorAll('.rpill').forEach(r => r.classList.remove('sel'));
+  el.classList.add('sel');
+}
+</script>
+{% endblock %}

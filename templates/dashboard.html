@@ -1,0 +1,528 @@
+{% extends 'base.html' %}
+{% block title %}Dashboard{% endblock %}
+
+{% block extra_head %}
+<script>
+/* ── Bridge Django → JS ── */
+window.TF_TASKS = [
+  {% for t in tasks %}{
+    id:       {{ t.id }},
+    title:    "{{ t.title|escapejs }}",
+    desc:     "{{ t.desc|escapejs }}",
+    deadline: "{{ t.deadline|date:'Y-m-d'|default:'' }}",
+    priority: "{{ t.priority }}",
+    status:   "{{ t.status }}",
+    tag:      "{{ t.tag|escapejs }}",
+    resource: "{{ t.resource|escapejs }}",
+    prog:     {{ t.progress }},
+    done:     {{ t.done|yesno:"true,false" }},
+  }{% if not forloop.last %},{% endif %}
+  {% endfor %}
+];
+
+window.TF_URLS = {
+  create: "{% url 'task_create' %}",
+  update: "{% url 'task_update' pk=0 %}".replace('/0/', '/TASKID/'),
+  delete: "{% url 'task_delete' pk=0 %}".replace('/0/', '/TASKID/'),
+  toggle: "{% url 'task_toggle' pk=0 %}".replace('/0/', '/TASKID/'),
+  list:   "{% url 'task_list_api' %}",
+};
+
+/* make URL helpers work with real IDs */
+(function(){
+  ['update','delete','toggle'].forEach(k => {
+    const tpl = window.TF_URLS[k];
+    window.TF_URLS[k] = (id) => tpl.replace('TASKID', id);
+  });
+  /* patch api() in taskflow.js to handle function URLs */
+})();
+
+window.TF_CSRF = "{{ csrf_token }}";
+window.TF_USER = {
+  name:     "{{ request.user.get_full_name|default:request.user.username|escapejs }}",
+  role:     "{{ role|escapejs }}",
+  initials: "{{ request.user.username|slice:':2'|upper }}",
+};
+
+/* Stats summary from server */
+window.TF_STATS = {
+  total:   {{ total }},
+  done:    {{ done_c }},
+  active:  {{ active_c }},
+  high:    {{ high_c }},
+  pending: {{ pending_c }},
+};
+</script>
+{% endblock %}
+
+{% block content %}
+<div id="page-dash" class="page active">
+
+  <!-- ══ SIDEBAR ══ -->
+  <aside class="sidebar">
+    <div class="sb-logo">
+      <div class="sb-logo-icon">✦</div>
+      <div class="sb-logo-name display">Task<span>Flow</span></div>
+    </div>
+
+    <div class="sb-sect">Workspace</div>
+    <div class="sb-link on"  onclick="setNav(this)"><i class="bi bi-speedometer2"></i><span>Dashboard</span></div>
+    <div class="sb-link"     onclick="setNav(this)"><i class="bi bi-play-circle"></i><span>Active</span><span class="sb-badge c" id="active-badge">{{ active_c }}</span></div>
+    <div class="sb-link"     onclick="setNav(this)"><i class="bi bi-check2-all"></i><span>Completed</span></div>
+    <div class="sb-link"     onclick="setNav(this)"><i class="bi bi-flag-fill"></i><span>Priority</span>{% if high_c %}<span class="sb-badge" id="high-badge">{{ high_c }}</span>{% endif %}</div>
+
+    <div class="sb-sect">Focus</div>
+    <div class="sb-link" onclick="setNav(this)"><i class="bi bi-stopwatch"></i><span>Pomodoro</span></div>
+    <div class="sb-link" onclick="setNav(this)"><i class="bi bi-graph-up-arrow"></i><span>Analytics</span></div>
+    <div class="sb-link" onclick="setNav(this)"><i class="bi bi-kanban"></i><span>Board View</span></div>
+
+    <div class="sb-sect">Account</div>
+    <div class="sb-link" onclick="setNav(this)"><i class="bi bi-person-circle"></i><span>Portfolio</span></div>
+    <a class="sb-link"   href="{% url 'logout' %}"><i class="bi bi-box-arrow-left"></i><span>Logout</span></a>
+
+    <div class="sb-bottom">
+      <div class="sb-user">
+        <div class="sb-av" id="sb-av">{{ request.user.username|slice:':2'|upper }}</div>
+        <div>
+          <div class="sb-uname" id="sb-uname">{{ request.user.get_full_name|default:request.user.username }}</div>
+          <div class="sb-urole" id="sb-urole">{{ role|title }}</div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ══ MAIN ══ -->
+  <div class="main">
+
+    <!-- TOPBAR -->
+    <div class="topbar">
+      <div class="topbar-left">
+        <div class="topbar-crumb">
+          <i class="bi bi-house"></i>
+          <i class="bi bi-chevron-right"></i>
+          <span>Dashboard</span>
+        </div>
+        <div class="topbar-title display">Next Gen Dashboard</div>
+      </div>
+      <div class="topbar-right">
+        <span class="topbar-chip" id="top-role-chip">
+          {% if role == 'professional' %}💼{% else %}🎓{% endif %}
+          {{ role|title }}
+        </span>
+        <!-- THEME TOGGLE -->
+        <div class="topbar-theme">
+          <span class="theme-lbl" id="theme-lbl">🌙 Dark</span>
+          <div class="theme-toggle" onclick="toggleTheme()" title="Toggle light / dark">
+            <div class="theme-knob"><span id="theme-icon">🌙</span></div>
+          </div>
+        </div>
+        <button class="tb-btn ghost"   onclick="openCreate()"><i class="bi bi-plus-lg"></i> New Task</button>
+        <button class="tb-btn primary" onclick="openCreate()"><i class="bi bi-lightning-fill"></i> Quick Add</button>
+      </div>
+    </div>
+
+    <!-- CONTENT -->
+    <div class="content">
+
+      <!-- ══ ROW 1: STAT BENTO ══ -->
+      <div class="bento">
+
+        <!-- Tasks This Week + mini bar -->
+        <div class="gc c4 fade-in">
+          <div class="gc-inner">
+            <div class="gc-label"><div class="gc-label-dot" style="background:var(--cyan)"></div>Tasks This Week</div>
+            <div class="gc-value" style="color:var(--cyan)" id="stat-total">{{ total }}</div>
+            <div class="mini-bars" id="mini-bars" style="margin-top:12px"></div>
+            <div class="mb-labels">
+              <span class="mb-lbl">M</span><span class="mb-lbl">T</span><span class="mb-lbl">W</span>
+              <span class="mb-lbl">T</span><span class="mb-lbl">F</span><span class="mb-lbl">S</span><span class="mb-lbl">S</span>
+            </div>
+            <span class="gc-trend up"><i class="bi bi-arrow-up-short"></i>+3 vs last week</span>
+          </div>
+        </div>
+
+        <!-- Completed -->
+        <div class="gc c2 fade-in">
+          <div class="gc-inner">
+            <div class="gc-label"><div class="gc-label-dot" style="background:var(--emerald)"></div>Completed</div>
+            <div class="gc-value" style="color:var(--emerald)" id="stat-done">{{ done_c }}</div>
+            <div class="gc-sub" style="margin-top:8px">All time</div>
+            <svg width="40" height="40" viewBox="0 0 40 40" style="margin-top:6px">
+              <circle cx="20" cy="20" r="16" fill="none" stroke="rgba(52,211,153,0.15)" stroke-width="5"/>
+              <circle cx="20" cy="20" r="16" fill="none" stroke="var(--emerald)" stroke-width="5"
+                stroke-dasharray="{% widthratio done_c total 100 %} 100" stroke-dashoffset="25" stroke-linecap="round"/>
+            </svg>
+          </div>
+        </div>
+
+        <!-- Active -->
+        <div class="gc c2 fade-in">
+          <div class="gc-inner">
+            <div class="gc-label"><div class="gc-label-dot" style="background:var(--cyan)"></div>Active</div>
+            <div class="gc-value" style="color:var(--cyan)" id="stat-active">{{ active_c }}</div>
+            <div class="gc-sub" style="margin-top:8px">In progress</div>
+            <svg width="40" height="40" viewBox="0 0 40 40" style="margin-top:6px">
+              <circle cx="20" cy="20" r="16" fill="none" stroke="rgba(56,189,248,0.15)" stroke-width="5"/>
+              <circle cx="20" cy="20" r="16" fill="none" stroke="var(--cyan)" stroke-width="5"
+                stroke-dasharray="48 53" stroke-dashoffset="25" stroke-linecap="round"/>
+            </svg>
+          </div>
+        </div>
+
+        <!-- High Priority -->
+        <div class="gc c2 fade-in">
+          <div class="gc-inner">
+            <div class="gc-label"><div class="gc-label-dot" style="background:var(--rose)"></div>High Priority</div>
+            <div class="gc-value" style="color:var(--rose)" id="stat-high">{{ high_c }}</div>
+            <div class="gc-sub" style="margin-top:8px">Needs focus</div>
+            <span class="gc-trend dn"><i class="bi bi-exclamation-triangle"></i> Action needed</span>
+          </div>
+        </div>
+
+        <!-- Focus Time -->
+        <div class="gc c2 fade-in">
+          <div class="gc-inner">
+            <div class="gc-label"><div class="gc-label-dot" style="background:var(--violet)"></div>Focus Time</div>
+            <div class="gc-value" style="color:var(--violet)" id="stat-pomo">0m</div>
+            <div class="gc-sub" style="margin-top:8px">Today</div>
+            <span class="gc-trend nu"><i class="bi bi-stopwatch"></i> Sessions: <span id="stat-sessions">0</span></span>
+          </div>
+        </div>
+
+      </div><!-- /bento row 1 -->
+
+      <!-- ══ ROW 2: TASK TABLE + RIGHT PANELS ══ -->
+      <div class="bento" style="align-items:start">
+
+        <!-- TASK MATRIX -->
+        <div class="gc c8 fade-in">
+          <div class="gc-inner" style="padding-bottom:0">
+            <div class="sec-hdr">
+              <div class="sec-title display">Task Matrix</div>
+              <div class="filter-strip">
+                <button class="fpill on"  onclick="filt('all',this)">All</button>
+                <button class="fpill"     onclick="filt('active',this)">Active</button>
+                <button class="fpill"     onclick="filt('done',this)">Done</button>
+                <button class="fpill"     onclick="filt('high',this)">High</button>
+              </div>
+            </div>
+          </div>
+          <!-- sort strip -->
+          <div style="padding:0 20px 8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <span style="font-size:10px;font-weight:700;color:var(--text3)">Sort by:</span>
+            <div class="fpill on" style="font-size:10px;padding:3px 10px">Name</div>
+            <div class="fpill"    style="font-size:10px;padding:3px 10px">Priority</div>
+            <div class="fpill"    style="font-size:10px;padding:3px 10px">Deadline</div>
+            <div class="fpill"    style="font-size:10px;padding:3px 10px">Tag</div>
+          </div>
+          <div style="overflow-x:auto">
+            <table class="task-tbl">
+              <thead>
+                <tr>
+                  <th style="width:34px"></th>
+                  <th>Task / Project</th>
+                  <th>Deadline</th>
+                  <th>Priority</th>
+                  <th>Status</th>
+                  <th>Progress</th>
+                  <th style="width:96px">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="task-tbody">
+                <!-- rendered by JS renderTasks() -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- RIGHT COLUMN -->
+        <div class="c4" style="display:flex;flex-direction:column;gap:16px">
+
+          <!-- POMODORO -->
+          <div class="gc fade-in">
+            <div class="gc-inner">
+              <div class="sec-hdr" style="margin-bottom:8px">
+                <div class="sec-title display">Focus Session</div>
+                <div style="width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.15);box-shadow:none;transition:all .3s" id="pomo-alive"></div>
+              </div>
+              <div class="pomo-wrap">
+                <div class="pomo-ring-wrap">
+                  <svg width="120" height="120" viewBox="0 0 120 120">
+                    <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="8"/>
+                    <circle cx="60" cy="60" r="52" fill="none" stroke="url(#pg)" stroke-width="8"
+                      stroke-linecap="round" stroke-dasharray="326.7" id="pomo-ring"
+                      stroke-dashoffset="0" transform="rotate(-90 60 60)"/>
+                    <defs>
+                      <linearGradient id="pg" x1="0%" y1="0%" x2="100%" y2="0%">
+                        <stop offset="0%"   stop-color="#38bdf8"/>
+                        <stop offset="100%" stop-color="#a78bfa"/>
+                      </linearGradient>
+                    </defs>
+                  </svg>
+                  <div class="pomo-time-inside">
+                    <div class="pomo-time-val" id="pomo-disp">25:00</div>
+                    <div class="pomo-time-lbl">POMODORO</div>
+                  </div>
+                </div>
+                <div class="pomo-session">Session <span id="pomo-snum">1</span> of 4</div>
+                <div class="pomo-controls">
+                  <button class="pomo-btn start" id="pomo-btn" onclick="togglePomo()">▶ Focus</button>
+                  <button class="pomo-btn reset"               onclick="resetPomo()">↺</button>
+                </div>
+                <div class="pomo-dots">
+                  <div class="pd done" id="pd1"></div>
+                  <div class="pd"      id="pd2"></div>
+                  <div class="pd"      id="pd3"></div>
+                  <div class="pd"      id="pd4"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- DONUT / PROJECT STATUS -->
+          <div class="gc fade-in">
+            <div class="gc-inner">
+              <div class="sec-title display" style="margin-bottom:14px">Project Status</div>
+              <div class="donut-wrap">
+                <svg width="90" height="90" viewBox="0 0 90 90" style="flex-shrink:0">
+                  <circle cx="45" cy="45" r="38" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="10"/>
+                  <circle cx="45" cy="45" r="38" fill="none" stroke="var(--emerald)" stroke-width="10"
+                    stroke-dasharray="239" id="donut-done"
+                    stroke-dashoffset="{% widthratio done_c total 239 %}" stroke-linecap="round"
+                    transform="rotate(-90 45 45)" style="transition:stroke-dashoffset 1.2s cubic-bezier(.22,1,.36,1)"/>
+                  <circle cx="45" cy="45" r="38" fill="none" stroke="var(--cyan)" stroke-width="10"
+                    stroke-dasharray="239" id="donut-active"
+                    stroke-dashoffset="{% widthratio active_c total 239 %}" stroke-linecap="round"
+                    transform="rotate(-90 45 45)" style="transition:stroke-dashoffset 1.2s cubic-bezier(.22,1,.36,1);opacity:.55"/>
+                  <text x="45" y="50" text-anchor="middle" fill="currentColor"
+                    font-size="13" font-family="'DM Mono',monospace" font-weight="500"
+                    id="donut-pct">{% widthratio done_c total 100 %}%</text>
+                </svg>
+                <div class="donut-legend">
+                  <div class="dl-item"><div class="dl-dot" style="background:var(--emerald)"></div><span>Done</span><span class="dl-count" id="dl-done">{{ done_c }}</span></div>
+                  <div class="dl-item"><div class="dl-dot" style="background:var(--cyan)"></div><span>Active</span><span class="dl-count" id="dl-active">{{ active_c }}</span></div>
+                  <div class="dl-item"><div class="dl-dot" style="background:var(--amber)"></div><span>Pending</span><span class="dl-count" id="dl-pend">{{ pending_c }}</span></div>
+                  <div class="dl-item"><div class="dl-dot" style="background:var(--rose)"></div><span>High P.</span><span class="dl-count" id="dl-high">{{ high_c }}</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- UPCOMING DEADLINES -->
+          <div class="gc fade-in">
+            <div class="gc-inner" style="padding-bottom:12px">
+              <div class="sec-title display" style="margin-bottom:12px">Upcoming Deadlines</div>
+              <div id="upcoming-list">
+                {% for t in tasks %}{% if not t.done and t.deadline %}
+                <div class="upc-item">
+                  <div class="upc-dot" style="background:{% if t.priority == 'high' %}var(--rose){% elif t.priority == 'medium' %}var(--amber){% else %}var(--emerald){% endif %}"></div>
+                  <div class="upc-info">
+                    <div class="upc-title">{{ t.title }}</div>
+                    <div class="upc-date">{{ t.deadline|date:"j M" }}</div>
+                  </div>
+                  <span class="chip {{ t.priority }}">{{ t.priority|title }}</span>
+                </div>
+                {% endif %}{% endfor %}
+              </div>
+            </div>
+          </div>
+
+        </div><!-- /right col -->
+      </div><!-- /bento row 2 -->
+
+      <!-- ══ ROW 3: GANTT + QUICK ADD ══ -->
+      <div class="bento" style="align-items:start">
+
+        <!-- GANTT -->
+        <div class="gc c8 fade-in">
+          <div class="gc-inner">
+            <div class="sec-hdr">
+              <div class="sec-title display">Project Timeline</div>
+              <div style="display:flex;gap:6px">
+                <button class="tb-btn ghost" style="padding:5px 10px;font-size:11px"><i class="bi bi-chevron-left"></i></button>
+                <button class="tb-btn ghost" style="padding:5px 10px;font-size:11px"><i class="bi bi-chevron-right"></i></button>
+              </div>
+            </div>
+            <!-- column headers -->
+            <div style="display:grid;grid-template-columns:140px repeat(5,1fr);gap:12px;margin-bottom:10px">
+              <div style="font-size:9px;font-weight:700;color:var(--text3)">Project</div>
+              <div style="font-size:9px;font-weight:700;color:var(--text3);text-align:center">Oct 12</div>
+              <div style="font-size:9px;font-weight:700;color:var(--text3);text-align:center">Oct 13</div>
+              <div style="font-size:9px;font-weight:700;color:var(--text3);text-align:center">Oct 22</div>
+              <div style="font-size:9px;font-weight:700;color:var(--text3);text-align:center">Oct 28</div>
+              <div style="font-size:9px;font-weight:700;color:var(--text3);text-align:center">Nov 5</div>
+            </div>
+            <div id="gantt-rows"></div>
+          </div>
+        </div>
+
+        <!-- QUICK ADD -->
+        <div class="gc c4 fade-in">
+          <div class="gc-inner">
+            <div class="sec-title display" style="margin-bottom:14px">Quick Add Task</div>
+            <div style="display:flex;flex-direction:column;gap:10px">
+              <input class="mi" id="qa-title"    placeholder="Task title…">
+              <div style="display:flex;gap:8px">
+                <select class="mi" id="qa-priority" style="flex:1">
+                  <option value="high">🔴 High</option>
+                  <option value="medium" selected>🟡 Medium</option>
+                  <option value="low">🟢 Low</option>
+                </select>
+                <input class="mi" id="qa-deadline" type="date" style="flex:1">
+              </div>
+              <button class="tb-btn primary"
+                style="width:100%;justify-content:center;padding:11px"
+                onclick="quickAdd()">
+                <i class="bi bi-plus-circle"></i>&nbsp; Add Task
+              </button>
+              <div style="text-align:center;margin-top:2px">
+                <span style="font-size:11px;color:var(--text3);cursor:pointer" onclick="openCreate()">
+                  ⌥ Full form →
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div><!-- /bento row 3 -->
+
+    </div><!-- /content -->
+  </div><!-- /main -->
+</div><!-- /page-dash -->
+
+
+<!-- ══════════ CREATE / EDIT MODAL ══════════ -->
+<div class="ov" id="ov-create">
+  <div class="mbox">
+    <div class="mbox-title"><span>✦</span> <span id="m-mode">Create Task</span></div>
+    <div class="mgrid">
+      <div class="full">
+        <label class="ml">Task Title *</label>
+        <input class="mi" id="m-title" placeholder="e.g. Study for Math Quiz">
+      </div>
+      <div class="full">
+        <label class="ml">Description</label>
+        <textarea class="mi" id="m-desc" placeholder="Enter task details…"></textarea>
+      </div>
+      <div>
+        <label class="ml">Deadline</label>
+        <input class="mi" id="m-deadline" type="date">
+      </div>
+      <div>
+        <label class="ml">Priority</label>
+        <select class="mi" id="m-priority">
+          <option value="high">🔴 High</option>
+          <option value="medium" selected>🟡 Medium</option>
+          <option value="low">🟢 Low</option>
+        </select>
+      </div>
+      <div>
+        <label class="ml">Project Tag</label>
+        <input class="mi" id="m-tag" placeholder="e.g. Capstone">
+      </div>
+      <div>
+        <label class="ml">Status</label>
+        <select class="mi" id="m-status">
+          <option value="active">Active</option>
+          <option value="pending">Pending</option>
+          <option value="done">Completed</option>
+        </select>
+      </div>
+      <div class="full">
+        <label class="ml">Resource / Link</label>
+        <input class="mi" id="m-resource" placeholder="https://docs.google.com/…">
+      </div>
+    </div>
+    <div class="mfooter">
+      <button class="mbtn ghost"   onclick="closeAll()">Cancel</button>
+      <button class="mbtn primary" onclick="saveTask()">Save Changes →</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ DELETE MODAL ══════════ -->
+<div class="ov" id="ov-delete">
+  <div class="delbox">
+    <div class="del-icon">⚠️</div>
+    <h3>Delete Confirmation</h3>
+    <p>Permanently delete <strong id="del-name">'Task'</strong>?<br>This action cannot be undone.</p>
+    <div style="display:flex;gap:10px;justify-content:center">
+      <button class="mbtn ghost"  onclick="closeAll()">Cancel</button>
+      <button class="mbtn danger" onclick="confirmDel()">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ DETAIL MODAL ══════════ -->
+<div class="ov" id="ov-detail">
+  <div class="dtlbox">
+    <!-- main -->
+    <div class="dtl-main">
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <span class="chip active" id="d-status-chip">Active</span>
+        <span class="chip high"   id="d-priority-chip">High</span>
+      </div>
+      <div class="dtl-title" id="d-title">Task Title</div>
+      <div class="dtl-desc"  id="d-desc">No description.</div>
+
+      <div style="margin-bottom:20px">
+        <div class="dtl-sect-lbl">Progress</div>
+        <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+          <span style="font-size:12px;color:var(--text2)">Completion</span>
+          <span class="mono" style="color:var(--cyan)" id="d-pct">0%</span>
+        </div>
+        <div class="pbar-wrap" style="height:6px">
+          <div class="pbar" id="d-pbar" style="background:linear-gradient(90deg,var(--cyan2),var(--violet));width:0%"></div>
+        </div>
+      </div>
+
+      <div style="margin-bottom:20px">
+        <div class="dtl-sect-lbl">Resources</div>
+        <a class="res-link" href="#"><i class="bi bi-google"     style="color:#ea4335"></i> Google Drive Document</a>
+        <a class="res-link" href="#"><i class="bi bi-link-45deg"></i> Portfolio Reference</a>
+      </div>
+
+      <div>
+        <div class="dtl-sect-lbl">Collaborators</div>
+        <div class="coll-row">
+          <div class="coll-av" style="background:linear-gradient(135deg,var(--cyan2),var(--violet2))"
+            id="d-coll-av">{{ request.user.username|slice:':2'|upper }}</div>
+          <div style="font-size:12px;font-weight:600" id="d-coll-name">{{ request.user.get_full_name|default:request.user.username }}</div>
+        </div>
+        <div class="coll-row">
+          <div class="coll-av" style="background:linear-gradient(135deg,#f97316,#eab308)">RK</div>
+          <div style="font-size:12px;font-weight:600">Rahul Kumar</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- sidebar -->
+    <div class="dtl-side">
+      <div class="dtl-sect-lbl" style="margin-bottom:16px">Task Details</div>
+      <div class="dtl-meta-lbl">Deadline</div><div class="dtl-meta-val" id="d-deadline">—</div>
+      <div class="dtl-meta-lbl">Priority</div><div class="dtl-meta-val" id="d-priority">—</div>
+      <div class="dtl-meta-lbl">Tag</div>     <div class="dtl-meta-val" id="d-tag">—</div>
+      <div class="dtl-meta-lbl">Status</div>  <div class="dtl-meta-val" id="d-status">—</div>
+      <div style="margin-top:24px;display:flex;flex-direction:column;gap:8px">
+        <button class="mbtn primary" style="width:100%" onclick="closeAll()">Close</button>
+        <button class="mbtn ghost"   style="width:100%" id="d-edit-btn">Edit Task</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+/* Patch URL helpers AFTER TF_URLS is defined */
+(function(){
+  ['update','delete','toggle'].forEach(k => {
+    const tpl = window.TF_URLS[k];
+    if (typeof tpl === 'string') {
+      window.TF_URLS[k] = (id) => tpl.replace('TASKID', id);
+    }
+  });
+})();
+</script>
+{% endblock %}

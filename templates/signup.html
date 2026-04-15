@@ -1,0 +1,60 @@
+{% extends 'base.html' %}
+{% block title %}Register{% endblock %}
+
+{% block content %}
+<div id="page-login" class="page active">
+  <div class="login-card">
+
+    <div class="login-logo">
+      <div class="login-logo-icon">✦</div>
+      <div class="login-logo-text display">Task<span>Flow</span></div>
+    </div>
+
+    <div class="login-heading display">Create account</div>
+    <div class="login-sub">Join your student operating system</div>
+
+    {% if error %}
+      <div class="login-error">{{ error }}</div>
+    {% endif %}
+
+    <form method="post" class="fl">
+      {% csrf_token %}
+      <div class="fg">
+        <label>Username</label>
+        <input class="fi" type="text" name="username" placeholder="Choose a username" required autofocus>
+      </div>
+      <div class="fg">
+        <label>Password</label>
+        <input class="fi" type="password" name="password" placeholder="Min. 8 characters" required>
+      </div>
+      <div class="fg">
+        <label>Confirm Password</label>
+        <input class="fi" type="password" name="password2" placeholder="Repeat password" required>
+      </div>
+      <div class="fg">
+        <label>Profile Type</label>
+        <div class="role-pills">
+          <div class="rpill sel" onclick="selRole(this,'student')">🎓 College Student</div>
+          <div class="rpill"     onclick="selRole(this,'professional')">💼 Professional</div>
+        </div>
+        <input type="hidden" name="role" id="role-input" value="student">
+      </div>
+      <button class="btn-signin" type="submit">Create Account →</button>
+    </form>
+
+    <div class="login-note">
+      Already have an account? <a href="{% url 'login' %}">Sign in</a>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function selRole(el, val) {
+  document.querySelectorAll('.rpill').forEach(r => r.classList.remove('sel'));
+  el.classList.add('sel');
+  document.getElementById('role-input').value = val;
+}
+</script>
+{% endblock %}
